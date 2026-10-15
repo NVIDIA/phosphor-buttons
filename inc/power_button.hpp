@@ -45,7 +45,7 @@ class PowerButton :
         sdbusplus::server::object_t<
             sdbusplus::xyz::openbmc_project::Chassis::Buttons::server::Power>(
             bus, path),
-        ButtonIface(bus, buttonCfg, io)
+        ButtonIface(bus, buttonCfg, io), objPath(path)
     {
         init();
     }
@@ -71,5 +71,6 @@ class PowerButton :
     void handleEvent(bool asserted, std::string /* gpio_name */) override;
 
   protected:
+    std::string objPath;
     decltype(std::chrono::steady_clock::now()) pressedTime;
 };

@@ -16,6 +16,14 @@
 
 #include "power_button.hpp"
 
+#include "button_handler.hpp"
+
+#include <phosphor-logging/commit.hpp>
+#include <phosphor-logging/lg2.hpp>
+#include <xyz/openbmc_project/Chassis/Buttons/Button/event.hpp>
+
+#include <exception>
+
 // add the button iface class to registry
 static ButtonIFRegister<PowerButton> buttonRegister;
 
@@ -43,8 +51,7 @@ void PowerButton::handleEvent(bool asserted, std::string /* gpio_name */)
 {
     if (asserted)
     {
-        phosphor::logging::log<phosphor::logging::level::DEBUG>(
-            "POWER_BUTTON: pressed");
+        lg2::debug("POWER_BUTTON: pressed");
 
         updatePressedTime();
         // emit pressed signal
@@ -52,12 +59,27 @@ void PowerButton::handleEvent(bool asserted, std::string /* gpio_name */)
     }
     else
     {
-        phosphor::logging::log<phosphor::logging::level::DEBUG>(
-            "POWER_BUTTON: released");
+        lg2::debug("POWER_BUTTON: released");
 
         auto now = std::chrono::steady_clock::now();
         auto d = std::chrono::duration_cast<std::chrono::milliseconds>(
             now - getPressTime());
+        auto dMs = std::chrono::duration_cast<std::chrono::milliseconds>(d);
+
+        using ButtonPressed = sdbusplus::event::xyz::openbmc_project::chassis::
+            buttons::Button::ButtonPressed;
+
+        try
+        {
+            lg2::commit(ButtonPressed("BUTTON_NAME", objPath, "ENGAGE_DURATION",
+                                      dMs.count()));
+        }
+        catch (const std::exception& e)
+        {
+            lg2::error(
+                "POWER_BUTTON: failed to commit ButtonPressed event: {ERROR}",
+                "ERROR", e);
+        }
 
         if (d > std::chrono::milliseconds(LONG_PRESS_TIME_MS))
         {
