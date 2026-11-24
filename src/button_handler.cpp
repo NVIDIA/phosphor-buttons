@@ -126,6 +126,25 @@ Handler::Handler(sdbusplus::asio::connection& bus,
 
     try
     {
+        if (!getService(ID_OFF_DBUS_OBJECT_NAME, idButtonIface).empty())
+        {
+            lg2::info("Registering ID Off button handler");
+            idOffButtonPressed = std::make_unique<sdbusplus::bus::match_t>(
+                bus,
+                sdbusRule::type::signal() + sdbusRule::member("Pressed") +
+                    sdbusRule::path(ID_OFF_DBUS_OBJECT_NAME) +
+                    sdbusRule::interface(idButtonIface),
+                std::bind(std::mem_fn(&Handler::idOffPressed), this,
+                          std::placeholders::_1));
+        }
+    }
+    catch (const sdbusplus::exception::exception&)
+    {
+        // This platform does not implement the optional UID LED input.
+    }
+
+    try
+    {
         if (!getService(RESET_DBUS_OBJECT_NAME, resetButtonIface).empty())
         {
             lg2::info("Registering reset button handler");
@@ -481,6 +500,11 @@ void Handler::requestAuxCycle()
 }
 #endif
 
+void Handler::idOffPressed(sdbusplus::message::message& /* msg */)
+{
+    setLedGroupAsserted(ID_LED_GROUP, false);
+}
+
 void Handler::idReleased(sdbusplus::message::message& /* msg */)
 {
     std::string groupPath{ledGroupBasePath};
@@ -697,6 +721,7 @@ void passwordReset(sdbusplus::bus::bus& bus)
 }
 
 } // namespace
+#endif
 
 bool Handler::setLedGroupAsserted(const std::string& group, bool asserted)
 {
@@ -710,7 +735,7 @@ bool Handler::setLedGroupAsserted(const std::string& group, bool asserted)
     }
     catch (const sdbusplus::exception::exception&)
     {
-        // Missing LED group must not abort the reset action.
+        // Missing LED groups are optional on some platforms.
     }
 
     if (service.empty())
@@ -736,6 +761,7 @@ bool Handler::setLedGroupAsserted(const std::string& group, bool asserted)
     }
 }
 
+#if UID_BUTTON_FUNCTION
 void Handler::hintResetPending(std::chrono::milliseconds duration)
 {
     lg2::info(

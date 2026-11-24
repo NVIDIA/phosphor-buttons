@@ -39,6 +39,10 @@ conf_data.set(
     'POWER_BUTTON_AUX_CYCLE_TIME_MS',
     get_option('power-button-aux-cycle-time-ms'),
 )
+conf_data.set_quoted(
+    'ID_OFF_DBUS_OBJECT_NAME',
+    '/xyz/openbmc_project/Chassis/Buttons/IDOff0',
+)
 conf_data.set('LONG_PRESS_TIME_MS', get_option('long-press-time-ms'))
 conf_data.set('LOOKUP_GPIO_BASE', get_option('lookup-gpio-base').enabled())
 
@@ -114,6 +118,7 @@ sources_buttons = [
     'src/gpio.cpp',
     'src/hostSelector_switch.cpp',
     'src/id_button.cpp',
+    'src/id_off_button.cpp',
     'src/main.cpp',
     'src/power_button.cpp',
     'src/reset_button.cpp',
