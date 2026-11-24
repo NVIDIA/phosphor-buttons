@@ -106,3 +106,12 @@ option(
     value: 2500,
     description: 'How long to assert the factory reset hint LED group',
 )
+
+# Enable only when the power GPIO excludes UID+power combinations.
+option(
+    'power-button-aux-cycle-time-ms',
+    type: 'integer',
+    min: 0,
+    value: 0,
+    description: 'Power hold time for AUX cycle; 0 disables the action',
+)
