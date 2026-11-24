@@ -34,7 +34,7 @@ enum class PowerEvent
  * xyz.openbmc_project.Chassis.Buttons code when
  * it detects button presses.
  *
- * There are 3 buttons supported - Power, ID, and Reset.
+ * Supported inputs are Power, ID, Reset, and optional UID LED input.
  * As not all systems may implement each button, this class will
  * check for that button on D-Bus before listening for its signals.
  */
@@ -93,6 +93,13 @@ class Handler
      */
     void idReleased(sdbusplus::message_t& msg);
 
+    /**
+     * @brief Turns off the ID LED group on an ID Off button assertion
+     *
+     * @param[in] msg - sdbusplus message from signal
+     */
+    void idOffPressed(sdbusplus::message_t& msg);
+
 #if UID_BUTTON_FUNCTION
     /**
      * @brief The handler for an ID (UID) button long press
@@ -103,6 +110,7 @@ class Handler
      * @param[in] msg - sdbusplus message from signal
      */
     void idPressedLong(sdbusplus::message_t& msg);
+#endif
 
     /**
      * @brief Sets an LED group's Asserted property, ignoring missing groups
@@ -112,6 +120,7 @@ class Handler
      */
     bool setLedGroupAsserted(const std::string& group, bool asserted);
 
+#if UID_BUTTON_FUNCTION
     /** @brief Blocks, blinking the UID LED to hint the pending reset */
     void hintResetPending(std::chrono::milliseconds duration);
 #endif
@@ -191,6 +200,11 @@ class Handler
      * @brief Matches on the ID button released signal
      */
     std::unique_ptr<sdbusplus::bus::match_t> idButtonReleased;
+
+    /**
+     * @brief Matches on the ID Off button pressed signal
+     */
+    std::unique_ptr<sdbusplus::bus::match_t> idOffButtonPressed;
 
 #if UID_BUTTON_FUNCTION
     /**
