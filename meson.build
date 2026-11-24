@@ -35,6 +35,10 @@ conf_data.set_quoted(
 conf_data.set_quoted('HOST_STATE_OBJECT_NAME', '/xyz/openbmc_project/state/host')
 conf_data.set_quoted('ID_LED_GROUP', get_option('id-led-group'))
 
+conf_data.set(
+    'POWER_BUTTON_AUX_CYCLE_TIME_MS',
+    get_option('power-button-aux-cycle-time-ms'),
+)
 conf_data.set('LONG_PRESS_TIME_MS', get_option('long-press-time-ms'))
 conf_data.set('LOOKUP_GPIO_BASE', get_option('lookup-gpio-base').enabled())
 

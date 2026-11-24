@@ -1,7 +1,13 @@
 #pragma once
 #include "config.h"
 
-#include <sdbusplus/bus.hpp>
+#include <boost/asio/io_context.hpp>
+#if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
+#include <boost/asio/steady_timer.hpp>
+
+#endif
+
+#include <sdbusplus/asio/connection.hpp>
 #include <sdbusplus/bus/match.hpp>
 
 #if UID_BUTTON_FUNCTION
@@ -46,10 +52,18 @@ class Handler
      * @brief Constructor
      *
      * @param[in] bus - sdbusplus connection object
+     * @param[in] io - event loop used by the connection and hold timer
      */
-    explicit Handler(sdbusplus::bus::bus& bus);
+    explicit Handler(sdbusplus::asio::connection& bus,
+                     boost::asio::io_context& io);
 
   private:
+#if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
+    void startPowerHold();
+    bool cancelPowerHold();
+    void requestAuxCycle();
+#endif
+
     /**
      * @brief The handler for a power button press
      *
@@ -154,7 +168,14 @@ class Handler
     /**
      * @brief sdbusplus connection object
      */
-    sdbusplus::bus::bus& bus;
+    sdbusplus::asio::connection& bus;
+
+#if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
+    boost::asio::steady_timer powerHoldTimer;
+    bool powerButtonHeld = false;
+    std::unique_ptr<sdbusplus::bus::match_t> powerButtonPressed;
+    std::unique_ptr<sdbusplus::bus::match_t> buttonServiceChanged;
+#endif
 
     /**
      * @brief Matches on the power button released signal
