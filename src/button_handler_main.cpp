@@ -1,22 +1,19 @@
 #include "button_handler.hpp"
 
 #include <phosphor-logging/lg2.hpp>
+#include <sdbusplus/asio/connection.hpp>
 
 #include <cstdlib>
 #include <exception>
+#include <memory>
 
 int main(void)
 try
 {
-    auto bus = sdbusplus::bus::new_default();
-
-    phosphor::button::Handler handler{bus};
-
-    while (true)
-    {
-        bus.process_discard();
-        bus.wait();
-    }
+    boost::asio::io_context io;
+    auto bus = std::make_shared<sdbusplus::asio::connection>(io);
+    phosphor::button::Handler handler{*bus, io};
+    io.run();
     return 0;
 }
 catch (const std::exception& e)

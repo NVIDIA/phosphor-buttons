@@ -6,10 +6,13 @@
 #include <xyz/openbmc_project/State/Chassis/server.hpp>
 #include <xyz/openbmc_project/State/Host/server.hpp>
 
+#include <chrono>
+#include <functional>
+#include <utility>
+
 #if UID_BUTTON_FUNCTION
 #include <security/pam_appl.h>
 
-#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <span>
@@ -40,13 +43,34 @@ constexpr auto mapperObjPath = "/xyz/openbmc_project/object_mapper";
 constexpr auto mapperService = "xyz.openbmc_project.ObjectMapper";
 constexpr auto BMC_POSITION = 0;
 
-Handler::Handler(sdbusplus::bus_t& bus) : bus(bus)
+Handler::Handler(sdbusplus::asio::connection& bus,
+                 [[maybe_unused]] boost::asio::io_context& io) :
+    bus(bus)
+#if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
+    ,
+    powerHoldTimer(io)
+#endif
 {
     try
     {
         if (!getService(POWER_DBUS_OBJECT_NAME, powerButtonIface).empty())
         {
             lg2::info("Starting power button handler");
+#if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
+            powerButtonPressed = std::make_unique<sdbusplus::bus::match_t>(
+                bus,
+                sdbusRule::type::signal() + sdbusRule::member("Pressed") +
+                    sdbusRule::path(POWER_DBUS_OBJECT_NAME) +
+                    sdbusRule::interface(powerButtonIface),
+                [this](auto&) { startPowerHold(); });
+            // Cancel a pending hold if the button producer stops or restarts.
+            buttonServiceChanged = std::make_unique<sdbusplus::bus::match_t>(
+                bus,
+                "type='signal',sender='org.freedesktop.DBus',"
+                "interface='org.freedesktop.DBus',member='NameOwnerChanged',"
+                "arg0='xyz.openbmc_project.Chassis.Buttons'",
+                [this](auto&) { cancelPowerHold(); });
+#endif
             powerButtonReleased = std::make_unique<sdbusplus::bus::match_t>(
                 bus,
                 sdbusRule::type::signal() + sdbusRule::member("Released") +
@@ -96,6 +120,25 @@ Handler::Handler(sdbusplus::bus_t& bus) : bus(bus)
     catch (const sdbusplus::exception::exception& e)
     {
         // The button wasn't implemented
+    }
+
+    try
+    {
+        if (!getService(ID_OFF_DBUS_OBJECT_NAME, idButtonIface).empty())
+        {
+            lg2::info("Registering ID Off button handler");
+            idOffButtonPressed = std::make_unique<sdbusplus::bus::match_t>(
+                bus,
+                sdbusRule::type::signal() + sdbusRule::member("Pressed") +
+                    sdbusRule::path(ID_OFF_DBUS_OBJECT_NAME) +
+                    sdbusRule::interface(idButtonIface),
+                std::bind(std::mem_fn(&Handler::idOffPressed), this,
+                          std::placeholders::_1));
+        }
+    }
+    catch (const sdbusplus::exception::exception&)
+    {
+        // This platform does not implement the optional UID LED input.
     }
 
     try
@@ -312,6 +355,12 @@ void Handler::powerReleased(sdbusplus::message_t& /* msg */)
 {
     try
     {
+#if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
+        if (cancelPowerHold())
+        {
+            return;
+        }
+#endif
         handlePowerEvent(PowerEvent::powerReleased);
     }
     catch (const sdbusplus::exception::exception& e)
@@ -324,6 +373,12 @@ void Handler::longPowerPressed(sdbusplus::message_t& /* msg */)
 {
     try
     {
+#if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
+        if (cancelPowerHold())
+        {
+            return;
+        }
+#endif
         handlePowerEvent(PowerEvent::longPowerPressed);
     }
     catch (const sdbusplus::exception::exception& e)
@@ -344,6 +399,109 @@ void Handler::resetReleased(sdbusplus::message_t& /* msg */)
         lg2::error("Failed power state change on a reset button press: {ERROR}",
                    "ERROR", e);
     }
+}
+
+#if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
+void Handler::startPowerHold()
+{
+    if (powerButtonHeld)
+    {
+        return;
+    }
+    powerButtonHeld = true;
+    powerHoldTimer.expires_after(
+        std::chrono::milliseconds(POWER_BUTTON_AUX_CYCLE_TIME_MS));
+    powerHoldTimer.async_wait([this](const boost::system::error_code& error) {
+        if (error)
+        {
+            return;
+        }
+        requestAuxCycle();
+    });
+}
+
+bool Handler::cancelPowerHold()
+{
+    if (!powerButtonHeld)
+    {
+        return false;
+    }
+    powerButtonHeld = false;
+    // Zero means expiry already ran or its successful callback is queued.
+    // Let that callback request AUX and suppress the normal release action.
+    return powerHoldTimer.cancel() == 0;
+}
+
+namespace
+{
+
+void requestAuxCycleAfterLookup(
+    sdbusplus::asio::connection& bus, const std::string& path,
+    const boost::system::error_code& error,
+    const std::map<std::string, std::vector<std::string>>& services)
+{
+    if (error)
+    {
+        lg2::error("Power-button AUX service lookup failed: {ERROR}", "ERROR",
+                   error.message());
+        return;
+    }
+    if (services.empty())
+    {
+        lg2::error("No chassis service for power-button AUX cycle");
+        return;
+    }
+    try
+    {
+        bus.async_method_call(
+            [](const boost::system::error_code& error) {
+                if (error)
+                {
+                    lg2::error("Power-button AUX cycle request failed: {ERROR}",
+                               "ERROR", error.message());
+                }
+            },
+            services.begin()->first, path, propertyIface, "Set", chassisIface,
+            "RequestedAuxPowerTransition",
+            std::variant<std::string>(
+                "xyz.openbmc_project.State.Chassis.Transition.AuxPowerCycle"));
+    }
+    catch (const sdbusplus::exception::exception& e)
+    {
+        lg2::error("Power-button AUX cycle request failed: {ERROR}", "ERROR",
+                   e.what());
+    }
+}
+
+} // namespace
+
+void Handler::requestAuxCycle()
+{
+    try
+    {
+        // Use the existing AUX sequencing and admission policy in
+        // power-control, without blocking button dispatch on either reply.
+        std::string path = std::string(CHASSIS_STATE_OBJECT_NAME) + "0";
+        std::function<void(
+            const boost::system::error_code&,
+            const std::map<std::string, std::vector<std::string>>&)>
+            callback = std::bind_front(requestAuxCycleAfterLookup,
+                                       std::ref(bus), path);
+        bus.async_method_call(std::move(callback), mapperService, mapperObjPath,
+                              mapperIface, "GetObject", path,
+                              std::vector<std::string>{chassisIface});
+    }
+    catch (const sdbusplus::exception::exception& e)
+    {
+        lg2::error("Power-button AUX service lookup failed: {ERROR}", "ERROR",
+                   e.what());
+    }
+}
+#endif
+
+void Handler::idOffPressed(sdbusplus::message_t& /* msg */)
+{
+    setLedGroupAsserted(ID_LED_GROUP, false);
 }
 
 void Handler::idReleased(sdbusplus::message_t& /* msg */)
@@ -562,6 +720,7 @@ void passwordReset(sdbusplus::bus_t& bus)
 }
 
 } // namespace
+#endif
 
 bool Handler::setLedGroupAsserted(const std::string& group, bool asserted)
 {
@@ -575,7 +734,7 @@ bool Handler::setLedGroupAsserted(const std::string& group, bool asserted)
     }
     catch (const sdbusplus::exception::exception&)
     {
-        // Missing LED group must not abort the reset action.
+        // Missing LED groups are optional on some platforms.
     }
 
     if (service.empty())
@@ -601,6 +760,7 @@ bool Handler::setLedGroupAsserted(const std::string& group, bool asserted)
     }
 }
 
+#if UID_BUTTON_FUNCTION
 void Handler::hintResetPending(std::chrono::milliseconds duration)
 {
     lg2::info(
