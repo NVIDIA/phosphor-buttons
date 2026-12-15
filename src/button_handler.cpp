@@ -594,6 +594,30 @@ void eventLog(sdbusplus::bus_t& bus, const std::string& message,
     }
 }
 
+static void logPasswordResetEvent(sdbusplus::asio::connection& bus,
+                                  const std::string& message,
+                                  const std::string& severity)
+{
+    try
+    {
+        bus.async_method_call(
+            [](const boost::system::error_code& ec) {
+                if (ec)
+                {
+                    lg2::error("Failed to generate event log: {ERROR}", "ERROR",
+                               ec.message());
+                }
+            },
+            "xyz.openbmc_project.Logging", "/xyz/openbmc_project/logging",
+            "xyz.openbmc_project.Logging.Create", "Create", message, severity,
+            std::map<std::string, std::string>{});
+    }
+    catch (const sdbusplus::exception::exception& e)
+    {
+        lg2::error("Failed to generate event log: {ERROR}", "ERROR", e.what());
+    }
+}
+
 void factoryReset(sdbusplus::bus_t& bus)
 {
     int val = std::system("fw_setenv openbmconce factory-reset");
@@ -883,14 +907,16 @@ void Handler::dispatchUidReset(uint64_t milliseconds)
                    e.what());
     }
 }
+
 void Handler::passwordReset(const std::string& password)
 {
     const int ret = pamUpdatePassword(uidResetPolicy->account, password);
     if (ret != PAM_SUCCESS)
     {
         lg2::error("Failed to reset password: {RET}", "RET", ret);
-        eventLog(bus, "Failed to reset password using UID button press",
-                 "xyz.openbmc_project.Logging.Entry.Level.Error");
+        logPasswordResetEvent(bus,
+                              "Failed to reset password using UID button press",
+                              "xyz.openbmc_project.Logging.Entry.Level.Error");
         return;
     }
 
@@ -952,8 +978,9 @@ void Handler::reportPasswordExpiry(bool expired)
     if (!expired)
     {
         lg2::error("Password reset succeeded but password expiry failed");
-        eventLog(bus, "Password reset succeeded but password expiry failed",
-                 "xyz.openbmc_project.Logging.Entry.Level.Error");
+        logPasswordResetEvent(
+            bus, "Password reset succeeded but password expiry failed",
+            "xyz.openbmc_project.Logging.Entry.Level.Error");
         return;
     }
     reportPasswordResetSuccess();
@@ -962,8 +989,9 @@ void Handler::reportPasswordExpiry(bool expired)
 void Handler::reportPasswordResetSuccess()
 {
     lg2::info("Password reset successfully using UID button press");
-    eventLog(bus, "Password reset successfully using UID button press",
-             "xyz.openbmc_project.Logging.Entry.Level.Informational");
+    logPasswordResetEvent(
+        bus, "Password reset successfully using UID button press",
+        "xyz.openbmc_project.Logging.Entry.Level.Informational");
 }
 
 #endif // UID_BUTTON_FUNCTION
