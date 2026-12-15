@@ -42,13 +42,21 @@ class IDButton :
         sdbusplus::xyz::openbmc_project::Chassis::Buttons::server::ID>,
     public ButtonIface
 {
+    using Clock = std::chrono::steady_clock;
+    using ReadClock = Clock::time_point (*)() noexcept;
+
   public:
     IDButton(sdbusplus::bus_t& bus, const char* path, buttonConfig& buttonCfg,
-             boost::asio::io_context& io) :
+             boost::asio::io_context& io,
+             [[maybe_unused]] ReadClock readClock = Clock::now) :
         sdbusplus::server::object_t<
             sdbusplus::xyz::openbmc_project::Chassis::Buttons::server::ID>(
             bus, path),
         ButtonIface(bus, buttonCfg, io)
+#if HAVE_UID_RESET_SUPPORT
+        ,
+        readClock(readClock)
+#endif
     {
         init();
     }
@@ -75,6 +83,7 @@ class IDButton :
   private:
     const bool uidRecoveryEnabled =
         phosphor::button::loadUidResetPolicy().has_value();
-    std::optional<std::chrono::steady_clock::time_point> pressedAt;
+    const ReadClock readClock;
+    std::optional<Clock::time_point> pressedAt;
 #endif
 };

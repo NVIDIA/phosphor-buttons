@@ -37,7 +37,7 @@ void IDButton::handleEvent(bool asserted, std::string /* gpio_name */)
 #if HAVE_UID_RESET_SUPPORT
         if (uidRecoveryEnabled)
         {
-            pressedAt = std::chrono::steady_clock::now();
+            pressedAt = readClock();
         }
 #endif
         pressed();
@@ -51,7 +51,7 @@ void IDButton::handleEvent(bool asserted, std::string /* gpio_name */)
     if (uidRecoveryEnabled)
     {
         phosphor::button::dispatchUidRelease(
-            pressedAt, std::chrono::steady_clock::now(),
+            pressedAt, readClock(),
             std::chrono::milliseconds(UID_PASSWORD_RESET_TIME_MSEC),
             [this] { released(); },
             [this](std::chrono::milliseconds duration) {
