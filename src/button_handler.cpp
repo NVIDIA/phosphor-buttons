@@ -30,6 +30,9 @@ constexpr auto chassisIface = "xyz.openbmc_project.State.Chassis";
 constexpr auto hostIface = "xyz.openbmc_project.State.Host";
 constexpr auto powerButtonIface = "xyz.openbmc_project.Chassis.Buttons.Power";
 constexpr auto idButtonIface = "xyz.openbmc_project.Chassis.Buttons.ID";
+#if UID_BUTTON_FUNCTION
+constexpr auto buttonsService = "xyz.openbmc_project.Chassis.Buttons";
+#endif
 constexpr auto resetButtonIface = "xyz.openbmc_project.Chassis.Buttons.Reset";
 constexpr auto ledGroupIface = "xyz.openbmc_project.Led.Group";
 constexpr auto ledGroupBasePath = "/xyz/openbmc_project/led/groups/";
@@ -109,7 +112,8 @@ Handler::Handler(sdbusplus::asio::connection& bus,
 #if UID_BUTTON_FUNCTION
             idButtonLongPressed = std::make_unique<sdbusplus::bus::match_t>(
                 bus,
-                sdbusRule::type::signal() + sdbusRule::member("PressedLong") +
+                sdbusRule::type::signal() + sdbusRule::sender(buttonsService) +
+                    sdbusRule::member("PressedLong") +
                     sdbusRule::path(ID_DBUS_OBJECT_NAME) +
                     sdbusRule::interface(idButtonIface),
                 std::bind(std::mem_fn(&Handler::idPressedLong), this,
@@ -786,9 +790,55 @@ void Handler::idPressedLong(sdbusplus::message_t& msg)
 {
     try
     {
+        const char* sender = msg.get_sender();
+        if (sender == nullptr)
+        {
+            return;
+        }
+
         uint64_t milliseconds = 0;
         msg.read(milliseconds);
+        if (milliseconds < static_cast<uint64_t>(UID_PASSWORD_RESET_TIME_MSEC))
+        {
+            return;
+        }
 
+        // Directed signals can bypass the message bus match rule.
+        std::function<void(const boost::system::error_code&,
+                           const std::string&)>
+            callback = std::bind_front(&Handler::uidOwnerResolved, this,
+                                       std::string(sender), milliseconds);
+        bus.async_method_call(std::move(callback), "org.freedesktop.DBus",
+                              "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                              "GetNameOwner", buttonsService);
+    }
+    catch (const sdbusplus::exception::exception& e)
+    {
+        lg2::error("Failed to read UID button long press: {ERROR}", "ERROR",
+                   e.what());
+    }
+}
+
+void Handler::uidOwnerResolved(const std::string& sender, uint64_t milliseconds,
+                               const boost::system::error_code& ec,
+                               const std::string& owner)
+{
+    if (ec)
+    {
+        lg2::error("Failed to verify UID button signal sender: {ERROR}",
+                   "ERROR", ec.message());
+        return;
+    }
+    if (owner == sender)
+    {
+        dispatchUidReset(milliseconds);
+    }
+}
+
+void Handler::dispatchUidReset(uint64_t milliseconds)
+{
+    try
+    {
         if (milliseconds >= static_cast<uint64_t>(UID_FACTORY_RESET_TIME_MSEC))
         {
             lg2::info("UID button held {MSEC}ms: performing factory reset",
@@ -806,7 +856,7 @@ void Handler::idPressedLong(sdbusplus::message_t& msg)
             passwordReset(bus);
         }
     }
-    catch (const std::exception& e)
+    catch (const sdbusplus::exception::exception& e)
     {
         lg2::error("Exception handling UID button long press: {ERROR}", "ERROR",
                    e.what());

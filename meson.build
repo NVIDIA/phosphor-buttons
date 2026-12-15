@@ -186,3 +186,14 @@ if uid_button.allowed()
         install_dir: get_option('sysconfdir') / 'pam.d',
     )
 endif
+
+if not meson.is_cross_build()
+    test(
+        'uid-hold',
+        executable(
+            'uid-hold-test',
+            'test/uid_hold_test.cpp',
+            include_directories: ['inc'],
+        ),
+    )
+endif

@@ -12,6 +12,7 @@
 
 #if UID_BUTTON_FUNCTION
 #include <chrono>
+#include <cstdint>
 #endif
 
 namespace phosphor
@@ -110,6 +111,10 @@ class Handler
      * @param[in] msg - sdbusplus message from signal
      */
     void idPressedLong(sdbusplus::message_t& msg);
+    void uidOwnerResolved(const std::string& sender, uint64_t milliseconds,
+                          const boost::system::error_code& ec,
+                          const std::string& owner);
+    void dispatchUidReset(uint64_t milliseconds);
 #endif
 
     /**

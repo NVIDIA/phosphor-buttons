@@ -30,6 +30,7 @@
 #include <phosphor-logging/elog-errors.hpp>
 
 #include <chrono>
+#include <optional>
 
 static constexpr std::string_view ID_BUTTON = "ID_BTN";
 
@@ -68,10 +69,7 @@ class IDButton :
     }
 
 #if UID_BUTTON_FUNCTION
-    void updatePressedTime();
-    auto getPressTime() const;
-
-  protected:
-    std::chrono::steady_clock::time_point pressedTime{};
+  private:
+    std::optional<std::chrono::steady_clock::time_point> pressedAt;
 #endif
 };
