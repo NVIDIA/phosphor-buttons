@@ -12,9 +12,15 @@
 
 #if UID_BUTTON_FUNCTION
 #include <security/pam_appl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
+#include <cerrno>
+#include <csignal>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <string>
 #include <thread>
@@ -53,7 +59,18 @@ Handler::Handler(sdbusplus::asio::connection& bus,
     ,
     powerHoldTimer(io)
 #endif
+#if UID_BUTTON_FUNCTION
+    ,
+    passwordExpirySignals(io)
+#endif
 {
+#if UID_BUTTON_FUNCTION
+    if (uidResetPolicy && uidResetPolicy->expireAfterReset)
+    {
+        passwordExpirySignals.add(SIGCHLD);
+    }
+#endif
+
     try
     {
         if (!getService(POWER_DBUS_OBJECT_NAME, powerButtonIface).empty())
@@ -110,14 +127,18 @@ Handler::Handler(sdbusplus::asio::connection& bus,
                           std::placeholders::_1));
 
 #if UID_BUTTON_FUNCTION
-            idButtonLongPressed = std::make_unique<sdbusplus::bus::match_t>(
-                bus,
-                sdbusRule::type::signal() + sdbusRule::sender(buttonsService) +
-                    sdbusRule::member("PressedLong") +
-                    sdbusRule::path(ID_DBUS_OBJECT_NAME) +
-                    sdbusRule::interface(idButtonIface),
-                std::bind(std::mem_fn(&Handler::idPressedLong), this,
-                          std::placeholders::_1));
+            if (uidResetPolicy)
+            {
+                idButtonLongPressed = std::make_unique<sdbusplus::bus::match_t>(
+                    bus,
+                    sdbusRule::type::signal() +
+                        sdbusRule::sender(buttonsService) +
+                        sdbusRule::member("PressedLong") +
+                        sdbusRule::path(ID_DBUS_OBJECT_NAME) +
+                        sdbusRule::interface(idButtonIface),
+                    std::bind(std::mem_fn(&Handler::idPressedLong), this,
+                              std::placeholders::_1));
+            }
 #endif
         }
     }
@@ -697,30 +718,19 @@ int pamUpdatePassword(const std::string& username, const std::string& password)
     return pam_end(localAuthHandle, PAM_SUCCESS);
 }
 
-void passwordReset(sdbusplus::bus_t& bus)
+static std::optional<pid_t> expirePassword(std::string account)
 {
-    auto ret = pamUpdatePassword(USERNAME, PASSWORD);
-    if (ret == PAM_SUCCESS)
+    char program[] = "passwd";
+    char expire[] = "--expire";
+    char endOptions[] = "--";
+    char* const args[] = {program, expire, endOptions, account.data(), nullptr};
+
+    pid_t child{};
+    if (posix_spawnp(&child, program, nullptr, nullptr, args, environ) != 0)
     {
-#ifdef EXPIRE_PASSWORD
-        // Enforce password expiration for the user.
-        std::string cmd = "passwd --expire " + std::string(USERNAME);
-        auto expireRet = std::system(cmd.c_str());
-        if (expireRet != 0)
-        {
-            lg2::error("Failed to expire password after reset.");
-        }
-#endif // EXPIRE_PASSWORD
-        lg2::info("Password reset successfully using UID button press");
-        eventLog(bus, "Password reset successfully using UID button press",
-                 "xyz.openbmc_project.Logging.Entry.Level.Informational");
+        return std::nullopt;
     }
-    else
-    {
-        lg2::error("Failed to reset password: {RET}", "RET", ret);
-        eventLog(bus, "Failed to reset password using UID button press",
-                 "xyz.openbmc_project.Logging.Entry.Level.Error");
-    }
+    return child;
 }
 
 } // namespace
@@ -788,6 +798,11 @@ void Handler::hintResetPending(std::chrono::milliseconds duration)
 
 void Handler::idPressedLong(sdbusplus::message_t& msg)
 {
+    if (!uidResetPolicy)
+    {
+        return;
+    }
+
     try
     {
         const char* sender = msg.get_sender();
@@ -837,6 +852,12 @@ void Handler::uidOwnerResolved(const std::string& sender, uint64_t milliseconds,
 
 void Handler::dispatchUidReset(uint64_t milliseconds)
 {
+    if (passwordExpiryChild != 0)
+    {
+        lg2::info("Ignoring UID reset while password expiry is pending");
+        return;
+    }
+
     try
     {
         if (milliseconds >= static_cast<uint64_t>(UID_FACTORY_RESET_TIME_MSEC))
@@ -853,7 +874,7 @@ void Handler::dispatchUidReset(uint64_t milliseconds)
                       "MSEC", milliseconds);
             hintResetPending(
                 std::chrono::milliseconds(UID_PASSWORD_RESET_HINT_MSEC));
-            passwordReset(bus);
+            passwordReset(PASSWORD);
         }
     }
     catch (const sdbusplus::exception::exception& e)
@@ -862,6 +883,89 @@ void Handler::dispatchUidReset(uint64_t milliseconds)
                    e.what());
     }
 }
+void Handler::passwordReset(const std::string& password)
+{
+    const int ret = pamUpdatePassword(uidResetPolicy->account, password);
+    if (ret != PAM_SUCCESS)
+    {
+        lg2::error("Failed to reset password: {RET}", "RET", ret);
+        eventLog(bus, "Failed to reset password using UID button press",
+                 "xyz.openbmc_project.Logging.Entry.Level.Error");
+        return;
+    }
+
+    if (!uidResetPolicy->expireAfterReset)
+    {
+        reportPasswordResetSuccess();
+        return;
+    }
+
+    const auto child = expirePassword(uidResetPolicy->account);
+    if (!child)
+    {
+        reportPasswordExpiry(false);
+        return;
+    }
+
+    passwordExpiryChild = *child;
+    waitForPasswordExpiry();
+}
+
+void Handler::waitForPasswordExpiry()
+{
+    passwordExpirySignals.async_wait(
+        std::bind_front(&Handler::passwordExpiryExited, this));
+}
+
+void Handler::passwordExpiryExited(const boost::system::error_code& ec,
+                                   int /* signal */)
+{
+    if (ec)
+    {
+        lg2::error("Failed to receive password expiry status: {ERROR}", "ERROR",
+                   ec.message());
+        return;
+    }
+
+    int status{};
+    pid_t waited{};
+    do
+    {
+        waited = waitpid(passwordExpiryChild, &status, WNOHANG);
+    } while (waited == -1 && errno == EINTR);
+
+    if (waited == 0)
+    {
+        // SIGCHLD can also come from other subprocesses or a stopped child.
+        waitForPasswordExpiry();
+        return;
+    }
+
+    const bool expired = waited == passwordExpiryChild && WIFEXITED(status) &&
+                         WEXITSTATUS(status) == 0;
+    passwordExpiryChild = 0;
+    reportPasswordExpiry(expired);
+}
+
+void Handler::reportPasswordExpiry(bool expired)
+{
+    if (!expired)
+    {
+        lg2::error("Password reset succeeded but password expiry failed");
+        eventLog(bus, "Password reset succeeded but password expiry failed",
+                 "xyz.openbmc_project.Logging.Entry.Level.Error");
+        return;
+    }
+    reportPasswordResetSuccess();
+}
+
+void Handler::reportPasswordResetSuccess()
+{
+    lg2::info("Password reset successfully using UID button press");
+    eventLog(bus, "Password reset successfully using UID button press",
+             "xyz.openbmc_project.Logging.Entry.Level.Informational");
+}
+
 #endif // UID_BUTTON_FUNCTION
 } // namespace button
 } // namespace phosphor

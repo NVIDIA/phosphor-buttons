@@ -1,7 +1,14 @@
 #pragma once
 #include "config.h"
 
+#if UID_BUTTON_FUNCTION
+#include "uid_reset_policy.hpp"
+#endif
+
 #include <boost/asio/io_context.hpp>
+#if UID_BUTTON_FUNCTION
+#include <boost/asio/signal_set.hpp>
+#endif
 #if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
 #include <boost/asio/steady_timer.hpp>
 
@@ -11,6 +18,8 @@
 #include <sdbusplus/bus/match.hpp>
 
 #if UID_BUTTON_FUNCTION
+#include <sys/types.h>
+
 #include <chrono>
 #include <cstdint>
 #endif
@@ -115,6 +124,11 @@ class Handler
                           const boost::system::error_code& ec,
                           const std::string& owner);
     void dispatchUidReset(uint64_t milliseconds);
+    void passwordReset(const std::string& password);
+    void waitForPasswordExpiry();
+    void passwordExpiryExited(const boost::system::error_code& ec, int signal);
+    void reportPasswordExpiry(bool expired);
+    void reportPasswordResetSuccess();
 #endif
 
     /**
@@ -212,6 +226,10 @@ class Handler
     std::unique_ptr<sdbusplus::bus::match_t> idOffButtonPressed;
 
 #if UID_BUTTON_FUNCTION
+    const std::optional<UidResetPolicy> uidResetPolicy = loadUidResetPolicy();
+    boost::asio::signal_set passwordExpirySignals;
+    pid_t passwordExpiryChild = 0;
+
     /**
      * @brief Matches on the ID button long press signal
      */

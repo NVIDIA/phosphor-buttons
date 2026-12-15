@@ -77,6 +77,7 @@ if uid_button.allowed()
     # build logs.
     conf_data.set_quoted('USERNAME', get_option('username'))
     conf_data.set_quoted('PASSWORD', get_option('password'))
+    conf_data.set10('UID_RESET_EXPIRE_PASSWORD', get_option('expire-password'))
 endif
 conf_data.set('UID_PASSWORD_RESET_TIME_MSEC', uid_password_reset_time)
 conf_data.set('UID_FACTORY_RESET_TIME_MSEC', uid_factory_reset_time)
@@ -130,12 +131,9 @@ sources_handler = ['src/button_handler_main.cpp', 'src/button_handler.cpp']
 # that executable needs PAM. The credentials come from config.h (set above),
 # not from the compiler command line.
 handler_deps = deps
-handler_cpp_args = []
 if uid_button.allowed()
+    sources_handler += ['src/uid_reset_policy.cpp']
     handler_deps += dependency('pam', required: true)
-    if get_option('expire-password')
-        handler_cpp_args += '-DEXPIRE_PASSWORD'
-    endif
 endif
 
 executable(
@@ -151,7 +149,6 @@ executable(
 executable(
     'button-handler',
     sources_handler,
-    cpp_args: handler_cpp_args,
     implicit_include_directories: true,
     include_directories: ['inc'],
     dependencies: handler_deps,
