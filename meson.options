@@ -43,12 +43,12 @@ option(
 
 # NVIDIA UID button function: a long press of the ID (UID) button triggers a
 # password reset or factory reset, handled by the existing button-handler.
-# Disabled by default; enabled per-platform via the recipe.
 option(
     'uid-button-function',
-    type: 'feature',
+    type: 'combo',
+    choices: ['disabled', 'enabled', 'auto', 'runtime'],
     value: 'disabled',
-    description: 'Enable UID button password/factory reset in button-handler',
+    description: 'Select UID recovery with legacy build settings or runtime policy',
 )
 
 option(

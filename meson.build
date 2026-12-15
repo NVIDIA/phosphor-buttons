@@ -46,24 +46,32 @@ conf_data.set_quoted(
 conf_data.set('LONG_PRESS_TIME_MS', get_option('long-press-time-ms'))
 conf_data.set('LOOKUP_GPIO_BASE', get_option('lookup-gpio-base').enabled())
 
-uid_button = get_option('uid-button-function')
-conf_data.set10('UID_BUTTON_FUNCTION', uid_button.allowed())
+uid_mode = get_option('uid-button-function')
+uid_legacy = uid_mode == 'enabled' or (
+    uid_mode == 'auto'
+    and not get_option('auto_features').disabled()
+)
+uid_runtime = uid_mode == 'runtime'
+uid_support = uid_legacy or uid_runtime
+
+conf_data.set10('HAVE_UID_RESET_SUPPORT', uid_support)
+conf_data.set10('UID_RESET_RUNTIME', uid_runtime)
+if uid_runtime
+    conf_data.set_quoted(
+        'UID_RESET_POLICY_PATH',
+        get_option('prefix') / get_option('datadir') / 'phosphor-buttons' / 'uid-reset.json',
+    )
+endif
 uid_password_reset_time = get_option('uid-password-reset-time')
 uid_factory_reset_time = get_option('uid-factory-reset-time')
 uid_password_reset_hint_time = get_option('uid-password-reset-hint-ms')
 uid_factory_reset_hint_time = get_option('uid-factory-reset-hint-ms')
-if uid_button.allowed()
+if uid_support
     if uid_password_reset_time <= 0 or uid_factory_reset_time <= 0
         error('UID reset thresholds must be > 0 ms')
     endif
     if uid_password_reset_time >= uid_factory_reset_time
         error('uid-password-reset-time must be less than uid-factory-reset-time')
-    endif
-    if get_option('username') == ''
-        error('username must be set when uid-button-function is enabled')
-    endif
-    if get_option('password') == ''
-        error('password must be set when uid-button-function is enabled')
     endif
     if get_option('uid-reset-hint') == ''
         error('uid-reset-hint must be set when uid-button-function is enabled')
@@ -71,10 +79,15 @@ if uid_button.allowed()
     if uid_password_reset_hint_time <= 0 or uid_factory_reset_hint_time <= 0
         error('UID reset hint durations must be > 0 ms')
     endif
-    # Write the credentials into the generated config.h header rather than
-    # passing them via -D on the compiler command line. This keeps the
-    # plaintext out of compile command lines, compile_commands.json, and
-    # build logs.
+endif
+if uid_legacy
+    if get_option('username') == ''
+        error('username must be set for legacy UID recovery')
+    endif
+    if get_option('password') == ''
+        error('password must be set for legacy UID recovery')
+    endif
+    # Keep legacy credentials out of compiler arguments and compile databases.
     conf_data.set_quoted('USERNAME', get_option('username'))
     conf_data.set_quoted('PASSWORD', get_option('password'))
     conf_data.set10('UID_RESET_EXPIRE_PASSWORD', get_option('expire-password'))
@@ -127,11 +140,9 @@ sources_buttons = [
 
 sources_handler = ['src/button_handler_main.cpp', 'src/button_handler.cpp']
 
-# The UID button password/factory reset runs inside button-handler, so only
-# that executable needs PAM. The credentials come from config.h (set above),
-# not from the compiler command line.
 handler_deps = deps
-if uid_button.allowed()
+if uid_support
+    sources_buttons += ['src/uid_reset_policy.cpp']
     sources_handler += ['src/uid_reset_policy.cpp']
     handler_deps += dependency('pam', required: true)
 endif
@@ -162,10 +173,15 @@ systemd_system_unit_dir = systemd.get_variable(
     pkgconfig_define: ['prefix', get_option('prefix')],
 )
 
+handler_service_config = configuration_data()
+handler_service_config.set(
+    'UID_RESET_CREDENTIAL',
+    uid_runtime ? 'LoadCredential=uid-reset-password' : '',
+)
 configure_file(
-    input: 'service_files/phosphor-button-handler.service',
+    input: 'service_files/phosphor-button-handler.service.in',
     output: 'phosphor-button-handler.service',
-    copy: true,
+    configuration: handler_service_config,
     install_dir: systemd_system_unit_dir,
 )
 
@@ -177,7 +193,7 @@ configure_file(
 )
 
 # PAM stack used by the UID button password reset.
-if uid_button.allowed()
+if uid_support
     install_data(
         'service_files/passwordreset',
         install_dir: get_option('sysconfdir') / 'pam.d',

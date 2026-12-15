@@ -1,12 +1,12 @@
 #pragma once
 #include "config.h"
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
 #include "uid_reset_policy.hpp"
 #endif
 
 #include <boost/asio/io_context.hpp>
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
 #include <boost/asio/signal_set.hpp>
 #endif
 #if POWER_BUTTON_AUX_CYCLE_TIME_MS > 0
@@ -17,7 +17,7 @@
 #include <sdbusplus/asio/connection.hpp>
 #include <sdbusplus/bus/match.hpp>
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
 #include <sys/types.h>
 
 #include <chrono>
@@ -110,7 +110,7 @@ class Handler
      */
     void idOffPressed(sdbusplus::message_t& msg);
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
     /**
      * @brief The handler for an ID (UID) button long press
      *
@@ -139,7 +139,7 @@ class Handler
      */
     bool setLedGroupAsserted(const std::string& group, bool asserted);
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
     /** @brief Blocks, blinking the UID LED to hint the pending reset */
     void hintResetPending(std::chrono::milliseconds duration);
 #endif
@@ -225,7 +225,7 @@ class Handler
      */
     std::unique_ptr<sdbusplus::bus::match_t> idOffButtonPressed;
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
     const std::optional<UidResetPolicy> uidResetPolicy = loadUidResetPolicy();
     boost::asio::signal_set passwordExpirySignals;
     pid_t passwordExpiryChild = 0;

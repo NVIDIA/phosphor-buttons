@@ -21,6 +21,9 @@
 #include "button_interface.hpp"
 #include "common.hpp"
 #include "gpio.hpp"
+#if HAVE_UID_RESET_SUPPORT
+#include "uid_reset_policy.hpp"
+#endif
 #include "xyz/openbmc_project/Chassis/Buttons/ID/server.hpp"
 #include "xyz/openbmc_project/Chassis/Common/error.hpp"
 
@@ -68,8 +71,10 @@ class IDButton :
         return ID_DBUS_OBJECT_NAME;
     }
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
   private:
+    const bool uidRecoveryEnabled =
+        phosphor::button::loadUidResetPolicy().has_value();
     std::optional<std::chrono::steady_clock::time_point> pressedAt;
 #endif
 };

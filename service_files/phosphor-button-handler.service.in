@@ -6,6 +6,7 @@ After=xyz.openbmc_project.Chassis.Buttons.service
 [Service]
 Restart=always
 ExecStart=/usr/bin/button-handler
+@UID_RESET_CREDENTIAL@
 
 [Install]
 WantedBy=multi-user.target

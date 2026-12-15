@@ -16,7 +16,7 @@
 
 #include "id_button.hpp"
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
 #include "uid_hold.hpp"
 #endif
 
@@ -34,8 +34,11 @@ void IDButton::handleEvent(bool asserted, std::string /* gpio_name */)
     {
         phosphor::logging::log<phosphor::logging::level::DEBUG>(
             (getFormFactorType() + " : pressed").c_str());
-#if UID_BUTTON_FUNCTION
-        pressedAt = std::chrono::steady_clock::now();
+#if HAVE_UID_RESET_SUPPORT
+        if (uidRecoveryEnabled)
+        {
+            pressedAt = std::chrono::steady_clock::now();
+        }
 #endif
         pressed();
         return;
@@ -44,15 +47,19 @@ void IDButton::handleEvent(bool asserted, std::string /* gpio_name */)
     phosphor::logging::log<phosphor::logging::level::DEBUG>(
         (getFormFactorType() + " : released").c_str());
 
-#if UID_BUTTON_FUNCTION
-    phosphor::button::dispatchUidRelease(
-        pressedAt, std::chrono::steady_clock::now(),
-        std::chrono::milliseconds(UID_PASSWORD_RESET_TIME_MSEC),
-        [this] { released(); },
-        [this](std::chrono::milliseconds duration) {
-            pressedLong(static_cast<uint64_t>(duration.count()));
-        });
-#else
-    released();
+#if HAVE_UID_RESET_SUPPORT
+    if (uidRecoveryEnabled)
+    {
+        phosphor::button::dispatchUidRelease(
+            pressedAt, std::chrono::steady_clock::now(),
+            std::chrono::milliseconds(UID_PASSWORD_RESET_TIME_MSEC),
+            [this] { released(); },
+            [this](std::chrono::milliseconds duration) {
+                pressedLong(static_cast<uint64_t>(duration.count()));
+            });
+        return;
+    }
 #endif
+
+    released();
 }

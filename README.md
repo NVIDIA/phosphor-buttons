@@ -65,3 +65,30 @@ gpio defs json file - "/etc/default/obmc/gpio/gpio_defs.json"
             ]
         },
 }
+
+## UID recovery policy
+
+Set `uid-button-function=runtime` to build UID recovery with PAM and load
+policy at service startup. Install `phosphor-buttons/uid-reset.json` under
+the image data directory (normally `/usr/share`), owned by root:
+
+```json
+{
+  "enabled": true,
+  "account": "admin",
+  "expire_after_reset": true
+}
+```
+
+Set the account explicitly. Missing, disabled, or invalid policy leaves
+the button in Identify mode. Recovery uses the existing 30- and 60-second
+hold defaults.
+
+Provision `uid-reset-password` as a systemd service credential for
+`phosphor-button-handler.service`. Provide the exact password bytes.
+A missing or invalid credential blocks password reset while a valid
+policy can still enable factory reset. Restart both button services
+after changing the installed policy.
+
+The existing `enabled`, `disabled`, and `auto` modes retain their legacy
+build-time behavior.

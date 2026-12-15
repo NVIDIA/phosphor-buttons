@@ -10,7 +10,7 @@
 #include <functional>
 #include <utility>
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
 #include <security/pam_appl.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -24,6 +24,10 @@
 #include <span>
 #include <string>
 #include <thread>
+#if UID_RESET_RUNTIME
+#include <filesystem>
+#include <fstream>
+#endif
 #endif
 namespace phosphor
 {
@@ -36,7 +40,7 @@ constexpr auto chassisIface = "xyz.openbmc_project.State.Chassis";
 constexpr auto hostIface = "xyz.openbmc_project.State.Host";
 constexpr auto powerButtonIface = "xyz.openbmc_project.Chassis.Buttons.Power";
 constexpr auto idButtonIface = "xyz.openbmc_project.Chassis.Buttons.ID";
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
 constexpr auto buttonsService = "xyz.openbmc_project.Chassis.Buttons";
 #endif
 constexpr auto resetButtonIface = "xyz.openbmc_project.Chassis.Buttons.Reset";
@@ -59,12 +63,12 @@ Handler::Handler(sdbusplus::asio::connection& bus,
     ,
     powerHoldTimer(io)
 #endif
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
     ,
     passwordExpirySignals(io)
 #endif
 {
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
     if (uidResetPolicy && uidResetPolicy->expireAfterReset)
     {
         passwordExpirySignals.add(SIGCHLD);
@@ -126,7 +130,7 @@ Handler::Handler(sdbusplus::asio::connection& bus,
                 std::bind(std::mem_fn(&Handler::idReleased), this,
                           std::placeholders::_1));
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
             if (uidResetPolicy)
             {
                 idButtonLongPressed = std::make_unique<sdbusplus::bus::match_t>(
@@ -572,7 +576,7 @@ void Handler::idReleased(sdbusplus::message_t& /* msg */)
     }
 }
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
 namespace
 {
 
@@ -742,6 +746,37 @@ int pamUpdatePassword(const std::string& username, const std::string& password)
     return pam_end(localAuthHandle, PAM_SUCCESS);
 }
 
+static std::optional<std::string> loadUidResetPassword()
+{
+#if UID_RESET_RUNTIME
+    const char* credentialsDirectory = std::getenv("CREDENTIALS_DIRECTORY");
+    if (credentialsDirectory == nullptr || *credentialsDirectory == '\0')
+    {
+        return std::nullopt;
+    }
+
+    const auto path =
+        std::filesystem::path(credentialsDirectory) / "uid-reset-password";
+    std::ifstream input(path, std::ios::binary);
+    std::string password(PAM_MAX_RESP_SIZE, '\0');
+    input.read(password.data(), static_cast<std::streamsize>(password.size()));
+    const auto size = input.gcount();
+    if (input.bad() || size <= 0 || size >= PAM_MAX_RESP_SIZE)
+    {
+        return std::nullopt;
+    }
+
+    password.resize(static_cast<std::size_t>(size));
+    if (password.find('\0') != std::string::npos)
+    {
+        return std::nullopt;
+    }
+    return password;
+#else
+    return std::string(PASSWORD);
+#endif
+}
+
 static std::optional<pid_t> expirePassword(std::string account)
 {
     char program[] = "passwd";
@@ -798,7 +833,7 @@ bool Handler::setLedGroupAsserted(const std::string& group, bool asserted)
     }
 }
 
-#if UID_BUTTON_FUNCTION
+#if HAVE_UID_RESET_SUPPORT
 void Handler::hintResetPending(std::chrono::milliseconds duration)
 {
     lg2::info(
@@ -894,11 +929,22 @@ void Handler::dispatchUidReset(uint64_t milliseconds)
         }
         else
         {
+            const auto password = loadUidResetPassword();
+            if (!password)
+            {
+                lg2::error(
+                    "UID password reset credential is missing or invalid");
+                logPasswordResetEvent(
+                    bus, "UID password reset credential is missing or invalid",
+                    "xyz.openbmc_project.Logging.Entry.Level.Error");
+                return;
+            }
+
             lg2::info("UID button held {MSEC}ms: performing password reset",
                       "MSEC", milliseconds);
             hintResetPending(
                 std::chrono::milliseconds(UID_PASSWORD_RESET_HINT_MSEC));
-            passwordReset(PASSWORD);
+            passwordReset(*password);
         }
     }
     catch (const sdbusplus::exception::exception& e)
@@ -994,6 +1040,6 @@ void Handler::reportPasswordResetSuccess()
         "xyz.openbmc_project.Logging.Entry.Level.Informational");
 }
 
-#endif // UID_BUTTON_FUNCTION
+#endif // HAVE_UID_RESET_SUPPORT
 } // namespace button
 } // namespace phosphor
